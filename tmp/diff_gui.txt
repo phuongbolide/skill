@@ -1,0 +1,383 @@
+﻿diff --git "a/tmp\\gui_app_v2_v2.py" "b/tmp\\gui_app_v2_v3.py"
+index 8cb23c0..52fe763 100644
+--- "a/tmp\\gui_app_v2_v2.py"
++++ "b/tmp\\gui_app_v2_v3.py"
+@@ -9,7 +9,10 @@ import io
+ import time
+ import json
+ import re
++import urllib.request
++import urllib.parse
+ from collections import deque
++import concurrent.futures
+ from concurrent.futures import ThreadPoolExecutor
+ 
+ # Add 'src' to path
+@@ -138,6 +141,45 @@ def add_video_to_current_run(video_name):
+             print(f"[History] Lß╗ùi th├¬m video v├áo lß╗ïch sß╗¡: {e}")
+ 
+ 
++# ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
++# Google Sheet ΓÇô Lß║Ñy t├¬n sß║ún phß║⌐m theo nick
++# ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
++# Sau khi deploy Google Apps Script, thay URL d╞░ß╗¢i ─æ├óy:
++APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzM4PX3GNzh9f-Tz-o8C195TdWLZU8WNKWHnjSGLI1Oo7PiKT4ZEdNCfjvktaR1FHjP/exec'
++
++def fetch_sheet_data():
++    """
++    Lß║Ñy danh s├ích dß╗» liß╗çu tß╗½ Google Sheet (Report).
++    Trß║ú vß╗ü dict {nick_name: [{'videoName': '...', 'product': '...'}, ...]}
++    """
++    try:
++        url = APPS_SCRIPT_URL + '?action=getReport'
++        req = urllib.request.Request(url)
++        with urllib.request.urlopen(req, timeout=15) as resp:
++            data = json.loads(resp.read().decode('utf-8'))
++        
++        if data.get('success') and data.get('data'):
++            result = {}
++            for entry in data['data']:
++                nick = entry.get('nick', '').strip()
++                video = entry.get('videoName', '').strip()
++                product = entry.get('product', '').strip()
++                if nick:
++                    if nick not in result:
++                        result[nick] = []
++                    result[nick].append({'videoName': video, 'product': product})
++            print(f"[Product] ─É├ú tß║úi dß╗» liß╗çu {len(result)} nick tß╗½ Google Sheet.")
++            for n, items in result.items():
++                print(f"  + {n}: {items}")
++            return result
++        else:
++            print(f"[Product] Lß╗ùi tß║úi dß╗» liß╗çu: {data.get('error', 'Unknown')}")
++            return {}
++    except Exception as e:
++        print(f"[Product] Lß╗ùi kß║┐t nß╗æi Google Sheet: {e}")
++        return {}
++
++
+ # ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+ # GlobalVideoPool ΓÇô ph├ón bß╗ò video kh├┤ng tr├╣ng lß║╖p
+ # ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+@@ -151,6 +193,11 @@ class GlobalVideoPool:
+         self._pools = {}  # {folder_path: deque([video_paths...])}
+         self._lock = threading.Lock()
+ 
++    def has_pool(self, folder_path):
++        with self._lock:
++            key = os.path.normpath(folder_path)
++            return key in self._pools
++
+     def initialize(self, folder_path, sorted_videos):
+         """Khß╗ƒi tß║ío pool vß╗¢i danh s├ích video ─æ├ú sort. Chß╗ë gß╗ìi nß║┐u ch╞░a c├│ pool cho folder n├áy."""
+         with self._lock:
+@@ -591,6 +638,14 @@ class TikTokAppV2(ctk.CTk):
+         self.btn_add_all_groups = ctk.CTkButton(self.top_frame, text="Th├¬m tß║Ñt cß║ú nh├│m", command=self.add_all_groups)
+         self.btn_add_all_groups.pack(side="left", padx=10)
+ 
++        # N├║t ─Éß╗òi t├¬n sß║ún phß║⌐m -> Lß║Ñy id sß║ún phß║⌐m
++        self.btn_resolve_products = ctk.CTkButton(
++            self.top_frame, text="Lß║Ñy id sß║ún phß║⌐m", 
++            command=self.on_resolve_products_clicked, 
++            fg_color="#C850C0", hover_color="#4158D0"
++        )
++        self.btn_resolve_products.pack(side="right", padx=10)
++
+         # === 2. MAIN CONTENT ===
+         self.scroll_groups = ctk.CTkScrollableFrame(self, label_text="Danh S├ích Nh├│m Cß║Ñu H├¼nh", orientation="vertical")
+         self.scroll_groups.grid(row=1, column=0, sticky="nsew", padx=10, pady=5)
+@@ -901,12 +956,9 @@ class TikTokAppV2(ctk.CTk):
+ 
+     def _build_plan(self, group_frames):
+         """
+-        X├óy dß╗▒ng plan upload vß╗¢i GlobalVideoPool ─æß╗â ─æß║úm bß║úo kh├┤ng tr├╣ng video.
++        X├óy dß╗▒ng plan upload vß╗¢i GlobalVideoPool ─æß╗â ─æß║úm bß║úo kh├┤ng tr├╣ng video (cß║Ñp ph├ít theo folder nick).
+         """
+         final_plan = []
+-
+-        # B╞░ß╗¢c 1: Thu thß║¡p tß║Ñt cß║ú video theo folder v├á khß╗ƒi tß║ío pool
+-        # Lß║Ñy danh s├ích video ─æ├ú ─æ─âng trong 30 lß║ºn gß║ºn nhß║Ñt
+         uploaded_vids_set = get_recent_uploaded_videos(limit=30)
+ 
+         for gf in group_frames:
+@@ -915,41 +967,6 @@ class TikTokAppV2(ctk.CTk):
+                 print(f"[ERROR] Nh├│m {gf.group_name}: Folder video kh├┤ng hß╗úp lß╗ç")
+                 continue
+ 
+-            try:
+-                all_vids = []
+-                for f in os.listdir(vid_dir):
+-                    if f.lower().endswith(('.mp4', '.mov')):
+-                        if f.startswith('aaa-video-trung-'):
+-                            continue  # Bß╗Å qua file ─æ├ú bß╗ï ─æ├ính dß║Ñu l├á tr├╣ng
+-
+-                        print(f"[SYSTEM] ─Éang so s├ính: {f} vß╗¢i lß╗ïch sß╗¡ {len(uploaded_vids_set)} video gß║ºn nhß║Ñt...")
+-                        if f in uploaded_vids_set:
+-                            # Tß╗▒ ─æß╗Öng ─æß╗òi t├¬n nß║┐u ph├ít hiß╗çn tr├╣ng trong lß╗ïch sß╗¡ 30 lß║ºn
+-                            old_path = os.path.join(vid_dir, f)
+-                            new_name = f"aaa-video-trung-{f}"
+-                            new_path = os.path.join(vid_dir, new_name)
+-                            try:
+-                                os.rename(old_path, new_path)
+-                                print(f"[SYSTEM] ─É├ú ─æß╗òi t├¬n video tr├╣ng lß║╖p: {f} -> {new_name}")
+-                            except Exception as ex:
+-                                print(f"[SYSTEM] Lß╗ùi ─æß╗òi t├¬n video {f}: {ex}")
+-                            continue  # Loß║íi bß╗Å file n├áy khß╗Åi danh s├ích tß║úi l├¬n
+-                        
+-                        all_vids.append(os.path.join(vid_dir, f))
+-
+-                all_vids.sort(key=self.natural_sort_key)
+-                # Khß╗ƒi tß║ío pool cho folder n├áy (sß║╜ bß╗ï skip nß║┐u ─æ├ú c├│)
+-                self.video_pool.initialize(vid_dir, all_vids)
+-            except Exception as e:
+-                print(f"[ERROR] Lß╗ùi ─æß╗ìc folder video: {e}")
+-                continue
+-
+-        # B╞░ß╗¢c 2: Ph├ón bß╗ò video cho tß╗½ng profile (pop tß╗½ shared pool)
+-        for gf in group_frames:
+-            vid_dir = gf.video_var.get()
+-            if not vid_dir or not os.path.exists(vid_dir):
+-                continue
+-
+             qty = 1
+             try: qty = int(gf.qty_var.get())
+             except: pass
+@@ -962,18 +979,105 @@ class TikTokAppV2(ctk.CTk):
+             gf.set_status("waiting")
+ 
+             for p in profiles_to_run:
+-                assigned_vids = self.video_pool.pop_videos(vid_dir, qty)
++                # Chuß║⌐n h├│a t├¬n nick bß║▒ng c├ích bß╗Å ─æi phß║ºn ' - PHONE'
++                raw_name = p.get('name', '').strip()
++                if not raw_name: continue
++                nick_name = raw_name.split(' - ')[0].strip()
++                
++                # Th╞░ mß╗Ñc cß║Ñp ph├ít video ri├¬ng cho nick n├áy
++                prof_dir = os.path.join(vid_dir, nick_name)
++                if not os.path.isdir(prof_dir):
++                    print(f"[WARN] Nh├│m {gf.group_name}: Kh├┤ng t├¼m thß║Ñy th╞░ mß╗Ñc con cho {nick_name}")
++                    continue
++                    
++                # Lß╗ìc danh s├ích video hß╗úp lß╗ç tß╗½ Google Sheet cho nick n├áy
++                sheet_entries = getattr(self, '_sheet_data', {}).get(nick_name, [])
++                if not sheet_entries:
++                    print(f"[WARN] Nh├│m {gf.group_name}: Tuß╗╖ chß╗ënh cß║Ñu h├¼nh tr├¬n Google Sheet kh├┤ng c├│ cho nick '{nick_name}'. Bß╗Å qua.")
++                    continue
++                
++                # Sß║»p xß║┐p tß╗½ d├ái ─æß║┐n ngß║»n ─æß╗â tr├ính lß╗ùi prefix (v├¡ dß╗Ñ: video10 sß║╜ ─æ╞░ß╗úc ╞░u ti├¬n h╞ín video1)
++                sheet_entries = sorted(sheet_entries, key=lambda x: len(x.get('videoName', '')), reverse=True)
++                
++                target_video_names = [entry['videoName'] for entry in sheet_entries if entry['videoName']]
++                
++                # Nß║íp video v├áo pool ri├¬ng cß╗ºa th╞░ mß╗Ñc nick (nß║┐u ch╞░a c├│)
++                if not self.video_pool.has_pool(prof_dir):
++                    try:
++                        all_vids = []
++                        for f in os.listdir(prof_dir):
++                            if f.lower().endswith(('.mp4', '.mov')):
++                                if f.startswith('aaa-video-trung-'): continue
++                                
++                                # Kiß╗âm tra xem video n├áy c├│ trong Google Sheet kh├┤ng v├á lß║Ñy product
++                                is_target = False
++                                target_product = None
++                                
++                                for entry in sheet_entries:
++                                    if entry['videoName'] and f.startswith(entry['videoName']):
++                                        is_target = True
++                                        target_product = entry.get('product', '').strip()
++                                        break
++                                        
++                                if not is_target:
++                                    print(f"[Debug] Bß╗Å qua file {f}: Kh├┤ng khß╗¢p tiß╗ün tß╗æ vß╗¢i bß║Ñt kß╗│ 'T├¬n video' n├áo tr├¬n Sheet ({target_video_names}).")
++                                    continue
++                                    
++                                if target_product and "bß╗Å qua" in target_product.lower():
++                                    filepath = os.path.join(prof_dir, f)
++                                    try:
++                                        os.remove(filepath)
++                                        print(f"[SYSTEM] ─É├ú x├│a file video '{f}' v├¼ c├│ ─æ├ính dß║Ñu 'Bß╗Å qua' tr├¬n Sheet.")
++                                    except Exception as e:
++                                        print(f"[SYSTEM] Lß╗ùi x├│a file '{f}': {e}")
++                                    continue
++                                    
++                                if not target_product:
++                                    print(f"[Debug] Bß╗Å qua file {f}: Sß║ún phß║⌐m rß╗ùng tr├¬n Sheet.")
++                                    # Kh├┤ng c├│ th├┤ng tin sß║ún phß║⌐m -> Kh├┤ng ─æ─âng
++                                    continue
++                                
++                                print(f"[Debug] Video hß╗úp lß╗ç: {f} (Sß║ún phß║⌐m: {target_product})")
++                                if f in uploaded_vids_set:
++                                    old_path = os.path.join(prof_dir, f)
++                                    new_name = f"aaa-video-trung-{f}"
++                                    new_path = os.path.join(prof_dir, new_name)
++                                    try: os.rename(old_path, new_path)
++                                    except: pass
++                                    continue
++                                    
++                                all_vids.append(os.path.join(prof_dir, f))
++                        
++                        all_vids.sort(key=self.natural_sort_key)
++                        self.video_pool.initialize(prof_dir, all_vids)
++                    except Exception as e:
++                        print(f"[ERROR] Lß╗ùi ─æß╗ìc folder {prof_dir}: {e}")
++                        continue
++
++                # Lß║Ñy video ra khß╗Åi pool ri├¬ng cß╗ºa nick
++                assigned_vids = self.video_pool.pop_videos(prof_dir, qty)
+                 if not assigned_vids:
+-                    print(f"[WARN] Nh├│m {gf.group_name}: Hß║┐t video cho {p.get('name')}")
++                    print(f"[WARN] Nh├│m {gf.group_name}: Hß║┐t video hß╗úp lß╗ç cho nick {nick_name}")
+                     continue
+ 
++                # Cß║Ñu tr├║c mapping ─æß╗â t├¼m sß║ún phß║⌐m cho tß╗½ng video
++                vid_to_product = {}
++                for vid_path in assigned_vids:
++                    f = os.path.basename(vid_path)
++                    for entry in sheet_entries:
++                        if f.startswith(entry['videoName']):
++                            vid_to_product[f] = entry['product']
++                            break
++
+                 task = {
+                     "profile": p,
++                    "nick_name": nick_name,
+                     "videos": assigned_vids,
+                     "caption_file": gf.caption_var.get(),
+                     "delete_video": gf.del_video_var.get(),
+                     "delete_secs": gf.del_secs_var.get(),
+-                    "group_frame": gf
++                    "group_frame": gf,
++                    "vid_to_product": vid_to_product
+                 }
+                 final_plan.append(task)
+ 
+@@ -1091,6 +1195,20 @@ class TikTokAppV2(ctk.CTk):
+         # Bß║»t ─æß║ºu mß╗Öt session ghi lß╗ïch sß╗¡ mß╗¢i
+         start_new_history_run()
+ 
++        # Tß║úi dß╗» liß╗çu tß╗½ cache thay v├¼ tß╗½ Google Sheet
++        cache_file = os.path.join(_APP_BASE_DIR, 'product_data_cache.json')
++        if os.path.exists(cache_file):
++            try:
++                with open(cache_file, 'r', encoding='utf-8') as f:
++                    self._sheet_data = json.load(f)
++                print("[Product] ─É├ú tß║úi dß╗» liß╗çu sß║ún phß║⌐m tß╗½ bß╗Ö nhß╗¢ Cache (Kh├┤ng c├áo lß║íi).")
++            except Exception as e:
++                print(f"[Product] Lß╗ùi ─æß╗ìc cache: {e}")
++                self._sheet_data = {}
++        else:
++            print("[Product] Tß╗çp Cache ch╞░a tß╗ôn tß║íi. CH├Ü ├¥: Bß║áN Cß║ªN Bß║ñM '─Éß╗òi t├¬n sß║ún phß║⌐m' ─Éß╗é Tß║óI Dß╗« LIß╗åU!")
++            self._sheet_data = {}
++
+         for loop_idx in range(loop_count):
+             if self.stop_event.is_set():
+                 break
+@@ -1140,6 +1258,92 @@ class TikTokAppV2(ctk.CTk):
+         except Exception as e:
+             print(f"[STOP] Lß╗ùi ─æ├│ng GPM: {e}")
+ 
++    def on_resolve_products_clicked(self):
++        threading.Thread(target=self._resolve_products_thread, daemon=True).start()
++
++    def on_resolve_products_clicked(self):
++        threading.Thread(target=self._resolve_products_thread, daemon=True).start()
++
++    def _resolve_products_thread(self):
++        self.btn_resolve_products.configure(state="disabled", text="─Éang c├áo...")
++        try:
++            print("\n[Product] Bß║»t ─æß║ºu c├áo dß╗» liß╗çu tß╗½ Google Sheet...")
++            sheet_data = fetch_sheet_data()
++            if not sheet_data:
++                print("[Product] Kh├┤ng lß║Ñy ─æ╞░ß╗úc dß╗» liß╗çu tß╗½ Google Sheet.")
++                messagebox.showerror("Lß╗ùi", "Kh├┤ng c├│ dß╗» liß╗çu tß╗½ Google Sheet")
++                return
++
++            print("[Product] Dß╗ìn dß║╣p dß╗» liß╗çu tr├╣ng lß║╖p T├¬n Video...")
++            for nick, entries in sheet_data.items():
++                seen = {}
++                for e in entries:
++                    vname = e.get('videoName', '').strip()
++                    if vname:
++                        seen[vname] = e
++                    else:
++                        seen[id(e)] = e
++                sheet_data[nick] = list(seen.values())
++
++            print("[Product] Bß║»t ─æß║ºu mß╗ƒ link r├║t gß╗ìn th├ánh t├¬n sß║ún phß║⌐m...")
++            unique_links = {}
++            for nick, entries in sheet_data.items():
++                for e in entries:
++                    p = e.get('product', '').strip()
++                    if p.startswith('http') and p not in unique_links:
++                        unique_links[p] = p
++                        
++            total = len(unique_links)
++            if total > 0:
++                print(f"[Product] Cß║ºn dß╗ïch {total} link. ─Éang xß╗¡ l├╜ ngß║ºm ─æa luß╗ông...")
++                
++                def resolve_single(url):
++                    try:
++                        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36'})
++                        with urllib.request.urlopen(req, timeout=15) as response:
++                            final_url = response.url
++                            
++                            # T├¼m ID sß║ún phß║⌐m ngay sau /product/
++                            match = re.search(r'/product/(\d+)', final_url)
++                            if match:
++                                return match.group(1)
++                            
++                    except Exception as err:
++                        print(f"Lß╗ùi: {err}")
++                    return url
++
++                with ThreadPoolExecutor(max_workers=5) as executor:
++                    future_to_url = {executor.submit(resolve_single, url): url for url in unique_links.keys()}
++                    for i, future in enumerate(concurrent.futures.as_completed(future_to_url)):
++                        url = future_to_url[future]
++                        try:
++                            res = future.result()
++                            unique_links[url] = res
++                            print(f"  [{i+1}/{total}] {res}")
++                        except: pass
++
++                # Cß║¡p nhß║¡t kß║┐t quß║ú
++                for nick, entries in sheet_data.items():
++                    for e in entries:
++                        p = e.get('product', '').strip()
++                        if p in unique_links:
++                            e['product'] = unique_links[p]
++
++            # L╞░u cache
++            cache_file = os.path.join(_APP_BASE_DIR, 'product_data_cache.json')
++            with open(cache_file, 'w', encoding='utf-8') as f:
++                json.dump(sheet_data, f, ensure_ascii=False, indent=2)
++                
++            self._sheet_data = sheet_data
++            messagebox.showinfo("Th├ánh c├┤ng", "─É├ú tra cß╗⌐u ID sß║ún phß║⌐m xong!\nKhi bß║Ñm KHß╗₧I CHß║áY tool sß║╜ d├╣ng dß╗» liß╗çu l╞░u tß║ím n├áy ─æß╗â nß║íp sß║ún phß║⌐m.")
++            print("\n[Product] Γ£à ─É├ú l╞░u cache th├ánh c├┤ng v├áo product_data_cache.json")
++
++        except Exception as e:
++            print(f"[Product] Lß╗ùi lß║Ñy id sß║ún phß║⌐m: {e}")
++            messagebox.showerror("Lß╗ùi", f"C├│ lß╗ùi xß║úy ra: {e}")
++        finally:
++            self.btn_resolve_products.configure(state="normal", text="Lß║Ñy id sß║ún phß║⌐m")
++
+     def run_orchestrator(self, plan, max_workers):
+         layout_val = self.layout_var.get()
+         print(f"[SYSTEM] Chß║íy {len(plan)} tasks vß╗¢i {max_workers} luß╗ông (Bß╗æ cß╗Ñc: {layout_val})...")
+@@ -1284,6 +1488,15 @@ class TikTokAppV2(ctk.CTk):
+             for idx, vid_path in enumerate(videos):
+                 vid_name = os.path.basename(vid_path)
+                 group_frame.update_log(prof_name, vid_name, "UPLOADING", f"─Éang upload ({idx+1}/{len(videos)})...")
++                
++                # Lß║Ñy t├¬n sß║ún phß║⌐m ri├¬ng cho video n├áy
++                vid_product = task.get("vid_to_product", {}).get(vid_name)
++                
++                if vid_product:
++                    print(f"[Uploader] Sß║ún phß║⌐m cho video {vid_name}: {vid_product}")
++                    uploader.product_name = vid_product
++                else:
++                    uploader.product_name = None
+ 
+                 result = await uploader.upload_video(vid_path)
+ 

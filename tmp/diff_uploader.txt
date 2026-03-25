@@ -1,0 +1,262 @@
+﻿diff --git "a/tmp\\tiktok_uploader_v2.py" "b/tmp\\tiktok_uploader_v3.py"
+index 4d36956..608153b 100644
+--- "a/tmp\\tiktok_uploader_v2.py"
++++ "b/tmp\\tiktok_uploader_v3.py"
+@@ -27,9 +27,10 @@ class StepTimeoutError(Exception):
+ 
+ 
+ class TikTokUploader:
+-    def __init__(self, ws_url=None, resource_dir=None, caption_file=None, stop_event=None, layout_type="4 ├┤ (2x2)", zoom_percent=70, on_post_click=None):
++    def __init__(self, ws_url=None, resource_dir=None, caption_file=None, stop_event=None, layout_type="4 ├┤ (2x2)", zoom_percent=70, on_post_click=None, product_name=None):
+         self.ws_url = ws_url
+         self.on_post_click = on_post_click
++        self.product_name = product_name  # T├¬n sß║ún phß║⌐m ─æß╗â th├¬m giß╗Å h├áng
+         self.page = None
+         self.browser = None
+         import sys
+@@ -143,6 +144,30 @@ class TikTokUploader:
+             error_msg=f"Timeout {timeout}s chß╗¥ xpath '{xpath[:60]}'"
+         )
+ 
++    async def wait_for_visible_xpath(self, xpath, timeout=STEP_TIMEOUT):
++        """
++        Chß╗¥ XPath xuß║Ñt hiß╗çn V├Ç c├│ bounding box (visible).
++        Tr├ính bß║»t nhß║ºm c├íc element bß╗ï ß║⌐n (v├¡ dß╗Ñ: n├║t Tiß║┐p cß╗ºa popup tr╞░ß╗¢c).
++        """
++        self._check_stop()
++
++        async def check():
++            try:
++                els = await self.page.xpath(xpath)
++                for el in els:
++                    box = await el.boundingBox()
++                    if box and box['width'] > 0 and box['height'] > 0:
++                        return el
++            except:
++                pass
++            return None
++
++        return await self.wait_for_condition(
++            check,
++            timeout=timeout,
++            error_msg=f"Timeout {timeout}s chß╗¥ visible xpath '{xpath[:60]}'"
++        )
++
+     async def scroll_to_element_xpath(self, xpath):
+         """Scroll ─æß║┐n element bß║▒ng XPath v├á chß╗¥ element v├áo trong viewport."""
+         self._check_stop()
+@@ -506,6 +531,13 @@ class TikTokUploader:
+                 print(f"[Uploader] Γ¥î Music timeout/fail: {music_result[1]} ΓåÆ Bß╗Å qua video n├áy")
+                 return ("FAIL", music_result[1])
+ 
++            # 7.5. Product Link (Th├¬m sß║ún phß║⌐m v├áo giß╗Å h├áng)
++            if self.product_name and self.product_name.lower() != 'bß╗Å qua':
++                product_result = await self.handle_product_link()
++                if product_result and product_result[0] == "FAIL":
++                    print(f"[Uploader] Γ¥î Th├¬m sß║ún phß║⌐m thß║Ñt bß║íi: {product_result[1]} ΓåÆ KH├öNG ─É╞»ß╗óC PH├ëP ─É─éNG, Hß╗ªY VIDEO N├ÇY")
++                    return ("FAIL", product_result[1])
++
+             # 8. Copyright check
+             copyright_ok = await self.check_copyright()
+             if copyright_ok is False:
+@@ -916,6 +948,200 @@ class TikTokUploader:
+             print(f"[Uploader] {msg}")
+             return ("FAIL", msg)
+ 
++    # ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ PRODUCT LINK (TH├èM GIß╗Ä H├ÇNG) ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
++
++    async def handle_product_link(self):
++        """
++        Th├¬m sß║ún phß║⌐m v├áo video (giß╗Å h├áng).
++        Flow: Click '+ Th├¬m' ΓåÆ 'Tiß║┐p' ΓåÆ T├¼m sß║ún phß║⌐m ΓåÆ Chß╗ìn radio ΓåÆ 'Tiß║┐p' ΓåÆ Sß╗¡a t├¬n ΓåÆ 'Th├¬m' ΓåÆ Verify
++        Returns: None nß║┐u OK, ("FAIL", msg) nß║┐u lß╗ùi
++        """
++        print(f"[Uploader] ─Éang th├¬m sß║ún phß║⌐m: {self.product_name}")
++        await self.random_delay(1000, 2000)
++
++        try:
++            # ΓöÇΓöÇ B╞»ß╗ÜC 1: Scroll tß╗¢i khu vß╗▒c "Th├¬m li├¬n kß║┐t" v├á click n├║t '+ Th├¬m' ΓöÇΓöÇ
++            print("[Uploader] T├¼m n├║t '+ Th├¬m' (li├¬n kß║┐t sß║ún phß║⌐m)... (Chß╗¥ tß╗æi ─æa 150s)")
++            
++            # Button XML struct: <button type="button">...<div><span data-icon="Plus">...</span>Th├¬m</div></button>
++            add_link_xpath = "//button[@type='button' and contains(., 'Th├¬m') and .//*[@data-icon='Plus' or @data-testid='Plus']]"
++            
++            try:
++                await self.scroll_to_element_xpath(add_link_xpath)
++                await self.random_delay(500, 1000)
++            except:
++                pass
++
++            try:
++                add_btn = await self.wait_for_xpath_timeout(add_link_xpath, timeout=150)
++                await self.stealth_click(add_btn, "n├║t + Th├¬m li├¬n kß║┐t")
++                print("[Uploader] Γ£à ─É├ú click '+ Th├¬m'")
++            except StepTimeoutError:
++                msg = "Kh├┤ng thß║Ñy n├║t + Th├¬m sau 150s"
++                print(f"[Uploader] Γ¥î {msg}")
++                return ("FAIL", msg)
++
++            await self.random_delay(1500, 2500)
++
++            # ΓöÇΓöÇ B╞»ß╗ÜC 2: Click n├║t "Tiß║┐p" trong popup "Th├¬m li├¬n kß║┐t" ΓöÇΓöÇ
++            print("[Uploader] Chß╗¥ popup 'Th├¬m li├¬n kß║┐t' ΓåÆ click 'Tiß║┐p'...")
++            tiep_xpath = "(//button[@aria-disabled='false' and .//div[normalize-space()='Tiß║┐p']])[last()]"
++            
++            try:
++                tiep_btn = await self.wait_for_visible_xpath(tiep_xpath, timeout=15)
++                # Chuyß╗ân vß╗ü click tß╗ìa ─æß╗Ö (stealth) 100% tß╗▒ nhi├¬n kh├┤ng scroll (scrollIntoView g├óy lß╗çch modal)
++                box = await tiep_btn.boundingBox()
++                if box:
++                    x = box['x'] + box['width'] / 2 + random.randint(-5, 5)
++                    y = box['y'] + box['height'] / 2 + random.randint(-3, 3)
++                    await self.page.mouse.move(x, y, {'steps': random.randint(10, 25)})
++                    await asyncio.sleep(random.uniform(0.05, 0.15))
++                    await self.page.mouse.down()
++                    await asyncio.sleep(random.uniform(0.05, 0.1))
++                    await self.page.mouse.up()
++                    print("[Uploader] Γ£à ─É├ú click 'Tiß║┐p' (Chuß╗Öt thß║¡t)")
++                else:
++                    print("[Uploader] ΓÜá∩╕Å Kh├┤ng chß║ím ─æ╞░ß╗úc ─æ├¡ch, fallback click...")
++                    await tiep_btn.click()
++            except StepTimeoutError:
++                return ("FAIL", "Kh├┤ng t├¼m thß║Ñy n├║t 'Tiß║┐p' trong popup Th├¬m li├¬n kß║┐t")
++
++            await self.random_delay(2000, 3000)
++
++            # ΓöÇΓöÇ B╞»ß╗ÜC 3: T├¼m kiß║┐m sß║ún phß║⌐m ΓöÇΓöÇ
++            print(f"[Uploader] T├¼m kiß║┐m sß║ún phß║⌐m: {self.product_name}")
++            search_sel = 'input[placeholder="T├¼m kiß║┐m sß║ún phß║⌐m"]'
++            
++            try:
++                search_input = await self.wait_for_visible_selector(search_sel, timeout=30)
++                await self.stealth_click(search_input, "├┤ t├¼m kiß║┐m sß║ún phß║⌐m")
++                await self.random_delay(300, 500)
++                await self.stealth_type(self.product_name, delay_min=40, delay_max=100)
++                await self.random_delay(300, 500)
++                await self.page.keyboard.press('Enter')
++                print("[Uploader] Γ£à ─É├ú g├╡ t├¬n sß║ún phß║⌐m v├á Enter")
++            except StepTimeoutError:
++                return ("FAIL", "Kh├┤ng t├¼m thß║Ñy ├┤ 'T├¼m kiß║┐m sß║ún phß║⌐m'")
++
++            await asyncio.sleep(4)  # Chß╗¥ kß║┐t quß║ú t├¼m kiß║┐m
++
++            # ΓöÇΓöÇ B╞»ß╗ÜC 4: Chß╗ìn sß║ún phß║⌐m ─æß║ºu ti├¬n (radio button) ΓöÇΓöÇ
++            print("[Uploader] Chß╗ìn sß║ún phß║⌐m ─æß║ºu ti├¬n...")
++            radio_sel = 'input[type="radio"].TUXRadioStandalone-input'
++            
++            try:
++                radio_btn = await self.wait_for_visible_selector(radio_sel, timeout=15)
++                await self.stealth_click(radio_btn, "radio chß╗ìn sß║ún phß║⌐m")
++                print("[Uploader] Γ£à ─É├ú chß╗ìn sß║ún phß║⌐m ─æß║ºu ti├¬n")
++            except StepTimeoutError:
++                return ("FAIL", "Kh├┤ng t├¼m thß║Ñy sß║ún phß║⌐m n├áo sau khi t├¼m kiß║┐m")
++
++            await self.random_delay(1000, 1500)
++
++            # ΓöÇΓöÇ B╞»ß╗ÜC 5: Click "Tiß║┐p" lß║ºn 2 ΓöÇΓöÇ
++            print("[Uploader] Click 'Tiß║┐p' lß║ºn 2 (sau khi chß╗ìn sß║ún phß║⌐m)...")
++            try:
++                tiep_btn2 = await self.wait_for_visible_xpath(tiep_xpath, timeout=15)
++                
++                # Chuyß╗ân vß╗ü click tß╗ìa ─æß╗Ö (stealth) 100% tß╗▒ nhi├¬n kh├┤ng scroll (scrollIntoView g├óy lß╗çch modal)
++                box = await tiep_btn2.boundingBox()
++                if box:
++                    x = box['x'] + box['width'] / 2 + random.randint(-5, 5)
++                    y = box['y'] + box['height'] / 2 + random.randint(-3, 3)
++                    await self.page.mouse.move(x, y, {'steps': random.randint(10, 25)})
++                    await asyncio.sleep(random.uniform(0.05, 0.15))
++                    await self.page.mouse.down()
++                    await asyncio.sleep(random.uniform(0.05, 0.1))
++                    await self.page.mouse.up()
++                    print("[Uploader] Γ£à ─É├ú click 'Tiß║┐p' lß║ºn 2 (Chuß╗Öt thß║¡t)")
++                else:
++                    print("[Uploader] ΓÜá∩╕Å Kh├┤ng chß║ím ─æ╞░ß╗úc ─æ├¡ch, fallback tß╗▒ click...")
++                    await tiep_btn2.click()
++            except StepTimeoutError:
++                return ("FAIL", "Kh├┤ng t├¼m thß║Ñy n├║t 'Tiß║┐p' sau khi chß╗ìn sß║ún phß║⌐m")
++
++            await self.random_delay(1500, 2500)
++
++            # ΓöÇΓöÇ B╞»ß╗ÜC 6: Sß╗¡a t├¬n hiß╗ân thß╗ï sß║ún phß║⌐m ΓöÇΓöÇ
++            print("[Uploader] Chß╗¥ chuyß╗ân sang trang Sß╗¡a t├¬n (─æß╗úi n├║t 'Th├¬m' xuß║Ñt hiß╗çn)...")
++            them_xpath = "//button[.//div[contains(@class,'TUXButton-label') and normalize-space()='Th├¬m']]"
++            
++            try:
++                # Chß╗¥ n├║t 'Th├¬m' xuß║Ñt hiß╗çn ─æß╗â chß║»c chß║»n ─æ├ú sang trang 2
++                them_btn = await self.wait_for_visible_xpath(them_xpath, timeout=15)
++                
++                print("[Uploader] ─É├ú sang trang sß╗¡a t├¬n, tiß║┐n h├ánh nhß║¡p t├¬n mß╗¢i...")
++                display_name_sel = '.TUXTextInputCore--large .TUXTextInputCore-input'
++                
++                # Random chß╗ìn t├¬n hiß╗ân thß╗ï
++                display_names = [
++                    "Bß║Ñm v├áo ─æ├óy ─æß╗â mua",
++                    "Mua ß╗ƒ ─æ├óy",
++                    "Mua tß║íi ─æ├óy",
++                    "Mua ß╗ƒ ─æ├óy c├│ miß╗àn ph├¡ ship",
++                    "Mua ß╗ƒ ─æ├óy free ship",
++                    "Nhß║Ñn v├áo ─æ├óy ─æß╗â mua"
++                ]
++                chosen_name = random.choice(display_names)
++                
++                name_input = await self.wait_for_visible_selector(display_name_sel, timeout=10)
++                await self.stealth_click(name_input, "├┤ t├¬n sß║ún phß║⌐m hiß╗ân thß╗ï")
++                await self.random_delay(200, 400)
++                
++                # X├│a t├¬n c┼⌐ (ID hoß║╖c t├¬n mß║╖c ─æß╗ïnh)
++                await self.page.keyboard.down('Control')
++                await self.page.keyboard.press('KeyA')
++                await self.page.keyboard.up('Control')
++                await self.random_delay(100, 200)
++                await self.page.keyboard.press('Delete')
++                await self.random_delay(200, 400)
++                
++                # G├╡ t├¬n mß╗¢i
++                await self.stealth_paste(chosen_name)
++                await self.random_delay(500, 800)
++                print(f"[Uploader] Γ£à ─É├ú sß╗¡a t├¬n hiß╗ân thß╗ï th├ánh: {chosen_name}")
++                
++                # ΓöÇΓöÇ B╞»ß╗ÜC 7: Click "Th├¬m" ─æß╗â ho├án tß║Ñt ΓöÇΓöÇ
++                print("[Uploader] Click n├║t 'Th├¬m' ─æß╗â chß╗æt...")
++                
++                # Chuyß╗ân vß╗ü click tß╗ìa ─æß╗Ö (stealth) thuß║ºn t├║y
++                box = await them_btn.boundingBox()
++                if box:
++                    x = box['x'] + box['width'] / 2 + random.randint(-5, 5)
++                    y = box['y'] + box['height'] / 2 + random.randint(-3, 3)
++                    await self.page.mouse.move(x, y, {'steps': random.randint(10, 25)})
++                    await asyncio.sleep(random.uniform(0.05, 0.15))
++                    await self.page.mouse.down()
++                    await asyncio.sleep(random.uniform(0.05, 0.1))
++                    await self.page.mouse.up()
++                    print("[Uploader] Γ£à ─É├ú click 'Th├¬m' sß║ún phß║⌐m (Chuß╗Öt thß║¡t)")
++                else:
++                    print("[Uploader] ΓÜá∩╕Å Kh├┤ng chß║ím ─æ╞░ß╗úc ─æ├¡ch, fallback click...")
++                    await them_btn.click()
++            except StepTimeoutError:
++                return ("FAIL", "Lß╗ùi trang Sß╗¡a t├¬n, kh├┤ng t├¼m thß║Ñy n├║t 'Th├¬m' hoß║╖c ├┤ nhß║¡p t├¬n")
++
++            await self.random_delay(2000, 3000)
++
++            # ΓöÇΓöÇ B╞»ß╗ÜC 8: Verify giß╗Å h├áng ─æ├ú hiß╗ân thß╗ï ΓöÇΓöÇ
++            print("[Uploader] Verify giß╗Å h├áng ─æ├ú th├¬m...")
++            anchor_sel = 'div.anchor-tag'
++            
++            try:
++                await self.wait_for_visible_selector(anchor_sel, timeout=10)
++                print(f"[Uploader] Γ£à GIß╗Ä H├ÇNG ─É├â TH├èM TH├ÇNH C├öNG! ({chosen_name})")
++                return None
++            except StepTimeoutError:
++                print("[Uploader] ΓÜá∩╕Å Kh├┤ng verify ─æ╞░ß╗úc giß╗Å h├áng, nh╞░ng tiß║┐p tß╗Ñc...")
++                return None  # Kh├┤ng fail hard, tiß║┐p tß╗Ñc ─æ─âng
++
++        except Exception as e:
++            if "STOP_REQUESTED" in str(e):
++                raise
++            msg = f"Lß╗ùi th├¬m sß║ún phß║⌐m: {e}"
++            print(f"[Uploader] Γ¥î {msg}")
++            return ("FAIL", msg)
++
+     # ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ COPYRIGHT CHECK ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+ 
+     async def check_copyright(self):
